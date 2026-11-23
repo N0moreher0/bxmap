@@ -147,21 +147,24 @@ fn write_carve_index_csv(report: &CarveReport, out: &mut BufWriter<File>) -> io:
         writeln!(
             out,
             "{}",
-            row.iter().map(csv_escape).collect::<Vec<_>>().join(",")
+            row.iter()
+                .map(|field| csv_escape(field))
+                .collect::<Vec<_>>()
+                .join(",")
         )?;
     }
     out.flush()
 }
 
 /// RFC 4180 CSV field escaping.
-fn csv_escape(field: &String) -> String {
+fn csv_escape(field: &str) -> String {
     if field
         .chars()
         .any(|char| matches!(char, ',' | '"' | '\n' | '\r'))
     {
         format!("\"{}\"", field.replace('"', "\"\""))
     } else {
-        field.clone()
+        field.to_owned()
     }
 }
 

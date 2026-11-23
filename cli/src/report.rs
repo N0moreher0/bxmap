@@ -21,8 +21,6 @@ pub fn write_report_html_markdown(
     _max_strings: u64,
     _scanned_until: u64,
     report_mode: ReportMode,
-    filter_appdata: bool,
-    min_files_in_user: usize,
     carve_report: Option<&CarveReport>,
     writer: &mut dyn Write,
 ) -> io::Result<()> {
@@ -55,7 +53,7 @@ pub fn write_report_html_markdown(
     }
 
     // User stats
-    let user_stats = build_user_stats(artifacts, filter_appdata);
+    let user_stats = build_user_stats(artifacts);
 
     // Carve summary
     let carve_summary = carve_report.map(|c| c.summary_line());
@@ -350,26 +348,29 @@ pub fn write_report_html_markdown(
     if (report_mode == ReportMode::User || report_mode == ReportMode::All) && !user_stats.is_empty()
     {
         if is_html {
-            out.push_str("<h2>Per-User File Summary</h2><table class=\"users\"><thead><tr><th>User</th><th>Files</th><th>AppData</th><th>AppData%</th></tr></thead><tbody>");
+            out.push_str("<h2>Per-User File Summary</h2><table class=\"users\"><thead><tr><th>User</th><th>Files</th><th>AppData</th><th>AppData % of total</th><th>AppData % excl. AppData</th></tr></thead><tbody>");
         } else {
             out.push_str("## Per-User File Summary\n\n");
         }
         for u in user_stats {
-            if u.file_count >= min_files_in_user {
-                if is_html {
-                    out.push_str(&format!(
-                        "<tr><td>{}</td><td>{}</td><td>{}</td><td>{:.1}%</td></tr>",
-                        html_escape(&u.name),
-                        u.file_count,
-                        u.appdata_file_count,
-                        u.pct_appdata
-                    ));
-                } else {
-                    out.push_str(&format!(
-                        "- {}: {} files ({} AppData, {:.1}%)\n",
-                        u.name, u.file_count, u.appdata_file_count, u.pct_appdata
-                    ));
-                }
+            if is_html {
+                out.push_str(&format!(
+                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{:.1}%</td><td>{:.1}%</td></tr>",
+                    html_escape(&u.name),
+                    u.file_count,
+                    u.appdata_file_count,
+                    u.pct_appdata_total,
+                    u.pct_appdata_visible
+                ));
+            } else {
+                out.push_str(&format!(
+                    "- {}: {} files ({} AppData, {:.1}% of total / {:.1}% excl. AppData)\n",
+                    u.name,
+                    u.file_count,
+                    u.appdata_file_count,
+                    u.pct_appdata_total,
+                    u.pct_appdata_visible
+                ));
             }
         }
         if is_html {

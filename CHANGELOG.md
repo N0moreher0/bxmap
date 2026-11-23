@@ -5,6 +5,23 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Removed
+- **`--carved-*` legacy spellings** of the carve flags (`--carved`,
+  `--carved-out`, `--carved-index`, `--carved-min-size`, `--carved-max-size`,
+  `--carved-max-total`, `--carved-max-files`) — canonical `--carve*` only.
+  Removed spellings fail with a hint pointing at the `--carve*` family. The
+  matching `bxmap.toml` keys `carved` / `carved-out` are rejected with the
+  same hint (use `carve` / `carve-out`).
+- **`--stats`** — it was always a no-op compatibility flag; the final
+  summary (counts, entropy, elapsed time, throughput) is always printed.
+  The `bxmap.toml` `stats` key is accepted but ignored (with a note on
+  stderr) for backwards compatibility.
+- **`--min-files-in-user`** and **`--filter-appdata`** — their jobs are now
+  part of the unconditional `--report user` output: every user is printed
+  with file count, AppData count and both AppData percentages (of all
+  files / of visible files), in the text report, stderr output, and HTML/
+  Markdown reports. No flags are needed to see the complete report.
+
 ### Added
 - **SARIF 2.1.0 and STIX 2.1 exports of the carve (ROADMAP 8.14.7)**.
   No new flags: `--carve-index` now picks the writer from the file

@@ -353,8 +353,8 @@ pub fn run_streaming(ctx: &ScanContext<'_>) -> Result<(), String> {
         carve: ctx.carve_report.as_ref(),
     });
     if args.report_mode == ReportMode::User || args.report_mode == ReportMode::All {
-        let stats = build_user_stats(&artifacts, args.filter_appdata);
-        print_user_report(&stats, args.min_files_in_user, args.filter_appdata);
+        let stats = build_user_stats(&artifacts);
+        print_user_report(&stats);
     }
     if truncated {
         print_truncation_notice(
@@ -560,8 +560,8 @@ pub fn run_buffered(ctx: &ScanContext<'_>) -> Result<(), String> {
             carve: ctx.carve_report.as_ref(),
         });
         if args.report_mode == ReportMode::User || args.report_mode == ReportMode::All {
-            let stats = build_user_stats(&artifacts, args.filter_appdata);
-            print_user_report(&stats, args.min_files_in_user, args.filter_appdata);
+            let stats = build_user_stats(&artifacts);
+            print_user_report(&stats);
         }
         if truncated {
             let last_offset = raw_results.iter().map(|r| r.offset).max().unwrap_or(0);
@@ -782,8 +782,6 @@ pub fn run_buffered(ctx: &ScanContext<'_>) -> Result<(), String> {
             args.max_strings as u64,
             results.iter().map(|r| r.offset).max().unwrap_or(0),
             args.report_mode,
-            args.filter_appdata,
-            args.min_files_in_user,
             ctx.carve_report.as_ref(),
             &mut writer,
         )
@@ -888,8 +886,8 @@ pub fn run_buffered(ctx: &ScanContext<'_>) -> Result<(), String> {
         carve: ctx.carve_report.as_ref(),
     });
     if args.report_mode == ReportMode::User || args.report_mode == ReportMode::All {
-        let stats = build_user_stats(&artifacts, args.filter_appdata);
-        print_user_report(&stats, args.min_files_in_user, args.filter_appdata);
+        let stats = build_user_stats(&artifacts);
+        print_user_report(&stats);
     }
     if truncated {
         let last_offset = results.iter().map(|r| r.offset).max().unwrap_or(0);

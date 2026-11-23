@@ -135,15 +135,11 @@ ASCII logo is printed by `--help` only, so scans keep stderr clean.
   (`path`, `command`, `prefetch`, `filename`, `string`).
 - `--report <mode>` — report mode: `none` (default), `summary`, `user`, `all`.
   `summary`: string counts per encoding, scanned byte range, limit status, top
-  artifacts (requires `--extract`). `user`: consolidated per-user file list (one
-  line per user) when `--extract paths` is active; shows file count, AppData
-  count, and AppData percentage. Filter with `--min-files-in-user <N>`.
-  `all`: both summary and user reports.
-- `--min-files-in-user <N>` — minimum file count for a user to appear in
-  `--report user|all` (default 0).
-- `--filter-appdata` — in `--report user|all`, compute AppData percentage using
-  visible files (total minus AppData) as denominator. Does not remove AppData
-  paths from collection.
+  artifacts (requires `--extract`). `user`: consolidated per-user file
+  statistics (one line per user) when `--extract paths` is active; every
+  user is shown with file count, AppData count, and both AppData
+  percentages (of all files / of visible files) — a full report, no extra
+  flags needed. `all`: both summary and user reports.
 - `--entropy` — report high-entropy regions.
 - `--entropy-window <BYTES>` — bytes per entropy window (default 65536).
 - `--entropy-threshold <BITS>` — minimum Shannon entropy per window, 0–8
@@ -327,14 +323,6 @@ ASCII logo is printed by `--help` only, so scans keep stderr clean.
   `0` = no limit). Hitting it exits with code 3.
 - `--carve-max-files <N>` — stop after N files (default 1000). Hitting it exits
   with code 3.
-- `--carved`, `--carved-out`, `--carved-index`, `--carved-min-size`,
-  `--carved-max-size`, `--carved-max-total`, `--carved-max-files` — aliases of
-  the matching `--carve*` option. After parsing there is one configuration, so
-  file names, index and behaviour are identical whichever spelling is used
-  (bare `--carved` is a full carve like bare `--carve`). Giving both spellings
-  of one option (`--carve-out a --carved-out b`) is an error. In `bxmap.toml`
-  the keys `carved` and `carved-out` are accepted as aliases of `carve` and
-  `carve-out` (both spellings of one key is an error).
 
 ```powershell
 # Full carve: bare --carve = every format, whole dump, default output dir
@@ -445,18 +433,18 @@ Ready-to-copy `bxmap-cli` commands grouped by triage target. Replace `<dump.raw>
 ### 1. Quick triage (under 30 s, top findings immediately)
 
 ```powershell
-.\target\release\bxmap-cli.exe <dump.raw> --mode quick --detect secret --report summary --stats
+.\target\release\bxmap-cli.exe <dump.raw> --mode quick --detect secret --report summary
 ```
 
 - `--mode quick`: default preset (common encodings, detections, artifacts).
 - `--detect secret`: scan credentials, tokens, API keys, URLs, IPs on strings.
 - `--report summary`: print top-12 priority findings to stderr plus summary table.
-- `--stats`: counts, entropy, elapsed time, throughput.
+- The final summary (counts, entropy, elapsed time, throughput) is always printed.
 
 ### 2. Deep triage (recommended for real dumps)
 
 ```powershell
-.\target\release\bxmap-cli.exe <dump.raw> --mode deep --max-strings 0 --signature all --detect all --entropy --format ndjson --output triage.ndjson --stats
+.\target\release\bxmap-cli.exe <dump.raw> --mode deep --max-strings 0 --signature all --detect all --entropy --format ndjson --output triage.ndjson
 ```
 
 - `--max-strings 0`: no cap, scan entire dump.
@@ -464,12 +452,11 @@ Ready-to-copy `bxmap-cli` commands grouped by triage target. Replace `<dump.raw>
 - `--detect all`: all IOCs (ip, url, domain, base64, secret).
 - `--entropy`: encrypted/packed regions (entropy 7.2-8.0/8.0) - typical of packed malware.
 - `--format ndjson --output triage.ndjson`: one JSON record per line, easy to filter with `jq` / Python.
-- `--stats`: full summary table.
 
 ### 3. Carve executables only (PE/EXE/DLL) - most critical group
 
 ```powershell
-.\target\release\bxmap-cli.exe <dump.raw> --mode deep --max-strings 0 --carve pe,exe,dll --carve-out ./carved_pe --carve-max-files 5000 --carve-max-total 0 --stats
+.\target\release\bxmap-cli.exe <dump.raw> --mode deep --max-strings 0 --carve pe,exe,dll --carve-out ./carved_pe --carve-max-files 5000 --carve-max-total 0
 ```
 
 - `--carve pe,exe,dll`: only executables, no image/video noise.
@@ -479,7 +466,7 @@ Ready-to-copy `bxmap-cli` commands grouped by triage target. Replace `<dump.raw>
 ### 4. Carve everything (full recovery)
 
 ```powershell
-.\target\release\bxmap-cli.exe <dump.raw> --mode deep --max-strings 0 --carve all --carve-out ./carved_all --carve-max-files 10000 --carve-max-total 536870912 --format ndjson --output triage.ndjson --stats
+.\target\release\bxmap-cli.exe <dump.raw> --mode deep --max-strings 0 --carve all --carve-out ./carved_all --carve-max-files 10000 --carve-max-total 536870912 --format ndjson --output triage.ndjson
 ```
 
 - `--carve all`: all supported formats (41 kinds: images, archives, documents, executables, media, disk images, captures, logs, …).
@@ -488,7 +475,7 @@ Ready-to-copy `bxmap-cli` commands grouped by triage target. Replace `<dump.raw>
 ### 5. Minidump inputs (.mdmp / .hdmp / .dmp)
 
 ```powershell
-.\target\release\bxmap-cli.exe <dump.mdmp> --mode deep --map-va --tree --max-strings 0 --detect all --entropy --stats
+.\target\release\bxmap-cli.exe <dump.mdmp> --mode deep --map-va --tree --max-strings 0 --detect all --entropy
 ```
 
 - `--map-va`: map file offsets to virtual addresses via minidump VA map.
@@ -509,7 +496,6 @@ Ready-to-copy `bxmap-cli` commands grouped by triage target. Replace `<dump.raw>
 | `--entropy` | Find encrypted/packed regions. |
 | `--carve [types]` | Recover structured files into `--carve-out` (default `<input>.bxmap/carved`). No types = full carve of every format. |
 | `--format ndjson --output file.ndjson` | Write ndjson for easy script parsing. |
-| `--stats` | Final summary table. |
 
 ---
 
@@ -523,13 +509,13 @@ Ready-to-copy `bxmap-cli` commands grouped by triage target. Replace `<dump.raw>
 ### Suggested workflow (phased)
 
 ```
-Step 1: bxmap dump.raw --mode quick --detect secret --report summary --stats
+Step 1: bxmap dump.raw --mode quick --detect secret --report summary
         -> < 20 s triage, view top findings + artifacts immediately.
 
-Step 2: bxmap dump.raw --mode deep --max-strings 0 --signature all --detect all --entropy --format ndjson --output triage.ndjson --stats
+Step 2: bxmap dump.raw --mode deep --max-strings 0 --signature all --detect all --entropy --format ndjson --output triage.ndjson
         -> Deep scan, save all to ndjson for later filtering.
 
-Step 3: bxmap dump.raw --mode deep --max-strings 0 --carve pe,exe,dll --carve-out ./carved --carve-max-files 5000 --stats
+Step 3: bxmap dump.raw --mode deep --max-strings 0 --carve pe,exe,dll --carve-out ./carved --carve-max-files 5000
         -> Carve 200-500 PE files, run strings / check imports / hash on VirusTotal.
 
 Step 4: Run Volatility on same dump to enumerate processes, modules, network connections.

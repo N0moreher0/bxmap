@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, IsTerminal, Write};
 use std::sync::OnceLock;
 
-pub fn build_user_stats(artifacts: &[Artifact], filter_appdata: bool) -> Vec<UserStat> {
+pub fn build_user_stats(artifacts: &[Artifact]) -> Vec<UserStat> {
     use std::collections::HashMap;
 
     #[derive(Default)]
@@ -31,21 +31,15 @@ pub fn build_user_stats(artifacts: &[Artifact], filter_appdata: bool) -> Vec<Use
     let mut stats: Vec<UserStat> = map
         .into_iter()
         .map(|(name, acc)| {
-            let visible_total = if filter_appdata {
-                acc.total.saturating_sub(acc.appdata)
-            } else {
-                acc.total
-            };
-            let pct_appdata = if visible_total > 0 {
-                acc.appdata as f64 * 100.0 / visible_total as f64
-            } else {
-                0.0
-            };
+            let visible_total = acc.total.saturating_sub(acc.appdata);
+            let pct_total = pct_of(acc.appdata, acc.total);
+            let pct_visible = pct_of(acc.appdata, visible_total);
             UserStat {
                 name,
                 file_count: acc.total,
                 appdata_file_count: acc.appdata,
-                pct_appdata,
+                pct_appdata_total: pct_total,
+                pct_appdata_visible: pct_visible,
             }
         })
         .collect();
@@ -54,26 +48,34 @@ pub fn build_user_stats(artifacts: &[Artifact], filter_appdata: bool) -> Vec<Use
     stats
 }
 
-/// Print consolidated per-user file list (one line per user).
-pub fn print_user_report(stats: &[UserStat], min_files: usize, filter_appdata: bool) {
+/// Percentage helper for the user report (0.0 when the denominator is 0).
+fn pct_of(part: usize, whole: usize) -> f64 {
+    if whole > 0 {
+        part as f64 * 100.0 / whole as f64
+    } else {
+        0.0
+    }
+}
+
+/// Print consolidated per-user file statistics (one line per user).
+/// Full report by design: every user is shown with both AppData
+/// denominators — share of all files, and share of visible (non-AppData)
+/// files — so no flag is needed to see the complete picture.
+pub fn print_user_report(stats: &[UserStat]) {
     if stats.is_empty() {
         eprintln!("[user-report] no user-profile paths found");
         return;
     }
 
-    let label = if filter_appdata {
-        "files (excl. AppData)"
-    } else {
-        "files (incl. AppData)"
-    };
-    eprintln!("[user-report] per-user {label} (min={min_files}):");
+    eprintln!("[user-report] per-user files (AppData % of total / % excl. AppData):");
     for stat in stats {
-        if stat.file_count < min_files {
-            continue;
-        }
         eprintln!(
-            "  {:<20}  {:>6} files  AppData: {:>4} ({:>5.1}%)",
-            stat.name, stat.file_count, stat.appdata_file_count, stat.pct_appdata
+            "  {:<20}  {:>6} files  AppData: {:>4} ({:>5.1}% / {:>5.1}%)",
+            stat.name,
+            stat.file_count,
+            stat.appdata_file_count,
+            stat.pct_appdata_total,
+            stat.pct_appdata_visible
         );
     }
 }
@@ -369,7 +371,6 @@ pub struct ExplicitFlags {
     pub output: bool,
     pub detect_format: bool,
     pub detect_strict: bool,
-    pub stats: bool,
 
     pub detectors: bool,
     pub entropy: bool,
@@ -663,7 +664,6 @@ ESSENTIAL OPTIONS:
                            workers are used when the cap requires it
     --config <FILE>     Read defaults from a TOML file (default: ./bxmap.toml)
     --report <mode>      none|summary|user|all (top artifacts, per-user lists)
-    --stats              Per-encoding counts and timing on stderr
 
 SUB-FLAGS IMPLY THEIR FEATURE:
     --entropy-window/threshold/merge/max-data imply --entropy;
@@ -725,16 +725,12 @@ OPTIONS:
     --report <mode>      Report mode: none, summary, user, or all (default none).
                            summary: string counts per encoding, scanned range, limit
                            status, top artifacts (requires --extract).
-                           user: consolidated per-user file list (one line per user),
-                           requires --extract paths. Shows file count, AppData count,
-                           and AppData percentage. Filter with --min-files-in-user.
-                           all: both summary and user reports.
-    --min-files-in-user <N>
-                           Minimum file count for a user to appear in --report user/all
-                           (default 0).
-    --filter-appdata     In --report user/all, compute AppData percentage using
-                           visible files (total minus AppData) as denominator.
-                           Does not remove AppData paths from collection.
+                           user: consolidated per-user file statistics (one
+                           line per user), requires --extract paths. Every
+                           user is shown with file count, AppData count, and
+                           both AppData percentages (of all files / of
+                           visible files) — no flags needed to see the full
+                           report. all: both summary and user reports.
     --format <text|json|json-tree|ndjson|csv>
                            Output format (default text). json-tree emits
                            grouped classification tree. ndjson emits one JSON
@@ -881,11 +877,6 @@ OPTIONS:
     --carve-max-total <N> Stop after writing N bytes (default 512 MiB, 0 = no
                           limit). Hitting it exits with code 3.
     --carve-max-files <N> Stop after N files (default 1000)
-    --carved[-out|-index|-min-size|-max-size|-max-total|-max-files]
-                          Aliases of the matching --carve option (one option
-                          each: giving both spellings is an error). Legacy
-                          spellings: not advertised in shell completions;
-                          prefer --carve*.
     --reassemble          Reassemble carved fragments in page order (requires
                           --carve and a minidump input). Merges adjacent
                           fragments back into whole files using the minidump's
@@ -907,7 +898,6 @@ OPTIONS:
     --rwx-only            Minidump only: keep strings in committed RWX regions
                           (implies --map-va)
     --filter-regex <RE>   Legacy generic regex filter
-    --stats              Always-on report compatibility flag
     -V, --version        Print the bxmap-cli version
     -h, --help           Show the short help (--help-advanced shows this list)
 "

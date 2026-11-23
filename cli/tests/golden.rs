@@ -1898,9 +1898,9 @@ fn bare_pe_fixture(characteristics: u16) -> Vec<u8> {
 }
 
 #[test]
-fn golden_carve_exact_extension_filter_and_carved_alias() {
-    // `--carved dll` (alias of --carve) writes only files that really are
-    // dll: a PE that sniffs as exe is counted as filtered, not written.
+fn golden_carve_exact_extension_filter() {
+    // `--carve dll` writes only files that really are dll: a PE that
+    // sniffs as exe is counted as filtered, not written.
     // Whole formats (`exe`, `pe`) still write every PE (ROADMAP 8.10.5/8.10.6).
     let dir = tempfile::tempdir().unwrap();
     let exe = bare_pe_fixture(0);
@@ -1941,7 +1941,7 @@ fn golden_carve_exact_extension_filter_and_carved_alias() {
         (stderr, names, records)
     };
 
-    let (stderr, names, records) = run("--carved", "--carved-out", "dll", "only-dll");
+    let (stderr, names, records) = run("--carve", "--carve-out", "dll", "only-dll");
     assert!(names.is_empty(), "{names:?}");
     assert!(records.trim().is_empty(), "{records}");
     assert!(
@@ -1951,7 +1951,7 @@ fn golden_carve_exact_extension_filter_and_carved_alias() {
 
     for (carve, carve_out, kinds, name) in [
         ("--carve", "--carve-out", "exe", "exe"),
-        ("--carved", "--carved-out", "pe", "pe"),
+        ("--carve", "--carve-out", "pe", "pe"),
     ] {
         let (stderr, names, records) = run(carve, carve_out, kinds, name);
         assert_eq!(names.len(), 1, "{name}: {names:?}");
@@ -4164,46 +4164,34 @@ fn golden_carve_max_total_exits_3() {
 }
 
 #[test]
-fn golden_filter_appdata_without_extract_is_noop() {
+fn golden_removed_report_user_knobs_fail_with_hint() {
+    // `--min-files-in-user` and `--filter-appdata` were removed; the
+    // full user report is printed by `--report user` without knobs.
     let dir = tempfile::tempdir().unwrap();
     let path = tiny_scan_fixture(dir.path());
 
-    let output = Command::new(bin_path())
-        .args([
+    for flag in ["--min-files-in-user", "--filter-appdata"] {
+        let mut args = vec![
             path.to_str().unwrap(),
             "--min-len",
             "4",
             "--encoding",
             "ascii",
-            "--filter-appdata",
-            "--no-progress",
-        ])
-        .output()
-        .unwrap();
-
-    assert!(output.status.success(), "{:?}", output.stderr);
-}
-
-#[test]
-fn golden_min_files_in_user_without_extract_is_noop() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = tiny_scan_fixture(dir.path());
-
-    let output = Command::new(bin_path())
-        .args([
-            path.to_str().unwrap(),
-            "--min-len",
-            "4",
-            "--encoding",
-            "ascii",
-            "--min-files-in-user",
-            "5",
-            "--no-progress",
-        ])
-        .output()
-        .unwrap();
-
-    assert!(output.status.success(), "{:?}", output.stderr);
+            flag,
+        ];
+        if flag == "--min-files-in-user" {
+            args.push("5");
+        }
+        args.push("--no-progress");
+        let output = Command::new(bin_path()).args(&args).output().unwrap();
+        assert!(!output.status.success(), "{flag} must be rejected");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("unknown option"), "{stderr}");
+        assert!(
+            stderr.contains("--report user"),
+            "{flag} should hint at --report user: {stderr}"
+        );
+    }
 }
 
 #[test]
@@ -4229,7 +4217,8 @@ fn golden_noise_threshold_runs() {
 }
 
 #[test]
-fn golden_stats_flag_is_accepted() {
+fn golden_removed_stats_flag_fails_with_hint() {
+    // `--stats` was removed; the summary is always printed.
     let dir = tempfile::tempdir().unwrap();
     let path = tiny_scan_fixture(dir.path());
 
@@ -4245,8 +4234,13 @@ fn golden_stats_flag_is_accepted() {
         ])
         .output()
         .unwrap();
-
-    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("unknown option"), "{stderr}");
+    assert!(
+        stderr.contains("always printed"),
+        "--stats should hint: {stderr}"
+    );
 }
 
 #[test]

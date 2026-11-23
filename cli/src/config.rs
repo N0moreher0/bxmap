@@ -92,14 +92,18 @@ pub fn load_config(path: &Path) -> Result<FileConfig, String> {
         "detect-strict",
         "extract",
         "carve",
-        "carved",
         "carve-out",
-        "carved-out",
         "entropy",
         "signature",
         "stats",
     ];
     if let Some(key) = table.keys().find(|key| !KNOWN_KEYS.contains(&key.as_str())) {
+        // Removed spellings get a directed hint instead of a bare error.
+        if matches!(key.as_str(), "carved" | "carved-out") {
+            return Err(format!(
+                "config option '{key}' was removed; use 'carve' / 'carve-out' (see CHANGELOG)"
+            ));
+        }
         return Err(format!("unknown config option '{key}'"));
     }
     Ok(FileConfig {
@@ -119,10 +123,12 @@ pub fn load_config(path: &Path) -> Result<FileConfig, String> {
         detect_format: get_string(table, "detect-format")?,
         detect_strict: get_bool(table, "detect-strict")?,
         extract: get_string(table, "extract")?,
-        carve: get_string_alias(table, "carve", "carved")?,
-        carve_out: get_string_alias(table, "carve-out", "carved-out")?,
+        carve: get_string(table, "carve")?,
+        carve_out: get_string(table, "carve-out")?,
         entropy: get_bool(table, "entropy")?,
         signature: get_string(table, "signature")?,
+        // `stats` is accepted for backwards compatibility but is a no-op:
+        // the final summary is always printed.
         stats: get_bool(table, "stats")?,
     })
 }
@@ -261,10 +267,10 @@ pub fn apply_config(
             explicit.signature = true;
         }
     }
-    if let Some(value) = config.stats {
-        if !explicit.stats {
-            args.stats = value;
-        }
+    if config.stats.is_some() {
+        // Accepted for backwards compatibility but ignored: the final
+        // summary is always printed (see CHANGELOG).
+        eprintln!("  [config] 'stats' is ignored; the summary is always printed");
     }
     Ok(())
 }
@@ -315,21 +321,6 @@ fn get_bool(
             .as_bool()
             .map(Some)
             .ok_or_else(|| format!("config option '{key}' must be true or false")),
-    }
-}
-
-/// A string option that also has an alias spelling (`carve` / `carved`).
-/// Setting both spellings in one file is an error, like on the command line.
-fn get_string_alias(
-    table: &toml::map::Map<String, toml::Value>,
-    key: &str,
-    alias: &str,
-) -> Result<Option<String>, String> {
-    match (get_string(table, key)?, get_string(table, alias)?) {
-        (Some(_), Some(_)) => Err(format!(
-            "config options '{key}' and '{alias}' are the same option; set only one"
-        )),
-        (first, second) => Ok(first.or(second)),
     }
 }
 
@@ -425,23 +416,26 @@ mod tests {
     }
 
     #[test]
-    fn carved_keys_are_aliases_of_the_carve_keys() {
-        let (_dir, path) = write_config("carved = \"docx\"\ncarved-out = \"out\"\n");
+    fn removed_carved_keys_fail_with_a_hint() {
+        for line in ["carved = \"docx\"\n", "carved-out = \"out\"\n"] {
+            let (_dir, path) = write_config(line);
+            let err = load_config(&path).unwrap_err();
+            assert!(err.contains("removed") && err.contains("carve"), "{err}");
+        }
+    }
+
+    #[test]
+    fn stats_key_is_tolerated_and_ignored() {
+        // Backwards compatibility: `stats = true/false` is accepted and
+        // ignored; the final summary is always printed.
+        let (_dir, path) = write_config("stats = false\nmin-len = 6\n");
         let config = load_config(&path).unwrap();
-        assert_eq!(config.carve.as_deref(), Some("docx"));
-        assert_eq!(config.carve_out.as_deref(), Some("out"));
-
-        let (_dir, path) = write_config("carve = \"docx\"\ncarve-out = \"out\"\n");
-        let plain = load_config(&path).unwrap();
-        assert_eq!(plain.carve, config.carve);
-        assert_eq!(plain.carve_out, config.carve_out);
-
-        // Both spellings of one key is an error, not a silent pick.
-        let (_dir, path) = write_config("carve = \"docx\"\ncarved = \"zip\"\n");
-        let err = load_config(&path).unwrap_err();
-        assert!(err.contains("carve") && err.contains("carved"), "{err}");
-        let (_dir, path) = write_config("carve-out = \"a\"\ncarved-out = \"b\"\n");
-        assert!(load_config(&path).is_err());
+        assert!(config.stats.is_some());
+        assert_eq!(config.min_len, Some(6));
+        let mut args = default_args();
+        let mut explicit = ExplicitFlags::default();
+        apply_config(&mut args, &mut explicit, &config).unwrap();
+        assert_eq!(args.min_len, 6);
     }
 
     #[test]

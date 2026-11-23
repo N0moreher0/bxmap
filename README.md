@@ -209,7 +209,7 @@ fn main() -> std::io::Result<()> {
 
 **Command used:**
 ```powershell
-.\target\release\bxmap-cli.exe <dump.raw> --mode deep --max-strings 0 --signature all --detect all --entropy --carve pe,exe,dll --carve-out ./carved --carve-max-files 5000 --stats --format ndjson --output triage.ndjson
+.\target\release\bxmap-cli.exe <dump.raw> --mode deep --max-strings 0 --signature all --detect all --entropy --carve pe,exe,dll --carve-out ./carved --carve-max-files 5000 --format ndjson --output triage.ndjson
 ```
 
 **Bottom line:** `bxmap` triaged a 1.6 GB memory dump in under 4 minutes, surfacing high-entropy packed regions, embedded tokens, and 279 carved PE executables — all in a single pass. Compare with `strings` + `grep`, which requires multiple passes and produces a raw flood of unfiltered output.
@@ -858,30 +858,29 @@ bxmap <dump.raw> --with all -o triage.ndjson
 ### 2. Quick triage (under 30 seconds, get top findings immediately)
 
 ```powershell
-bxmap <dump.raw> --mode quick --with iocs --report summary --stats
+bxmap <dump.raw> --mode quick --with iocs --report summary
 ```
 
 - `--mode quick`: default preset (common encodings, detections, artifacts).
 - `--with iocs`: scan credentials, tokens, API keys, URLs, IPs, base64 blobs.
 - `--report summary`: print top priority findings to stderr plus summary table.
-- `--stats`: show counts, elapsed time, throughput.
+- The final summary (counts, elapsed time, throughput) is always printed.
 
 ### 3. Deep triage (recommended for real dumps)
 
 ```powershell
-bxmap <dump.raw> --mode deep --max-strings 0 --with all -o triage.ndjson --stats
+bxmap <dump.raw> --mode deep --max-strings 0 --with all -o triage.ndjson
 ```
 
 - `--max-strings 0`: no result cap, scan entire dump.
 - `--mode deep` adds all nine encodings, entropy regions and carving.
 - `--with all`: detectors + artifacts + magic bytes + keys + carve + summary
   in one bundle; sub-flags you pass explicitly always win.
-- `--stats`: full summary table.
 
 ### 4. Carve executables only (PE/EXE/DLL) — most critical group
 
 ```powershell
-bxmap <dump.raw> --with carve --carve pe,exe,dll --carve-max-files 5000 --stats
+bxmap <dump.raw> --with carve --carve pe,exe,dll --carve-max-files 5000
 ```
 
 - `--with carve` starts carving; `--carve pe,exe,dll` narrows it to
@@ -893,7 +892,7 @@ bxmap <dump.raw> --with carve --carve pe,exe,dll --carve-max-files 5000 --stats
 ### 5. Full recovery carve
 
 ```powershell
-bxmap <dump.raw> --with carve --carve all --carve-max-total 536870912 --stats
+bxmap <dump.raw> --with carve --carve all --carve-max-total 536870912
 ```
 
 - `--carve all`: carve all supported formats (jpeg, png, zip, rar, 7z, pdf,
@@ -903,7 +902,7 @@ bxmap <dump.raw> --with carve --carve all --carve-max-total 536870912 --stats
 ### 6. Minidump inputs (.mdmp / .hdmp / .dmp)
 
 ```powershell
-bxmap <dump.mdmp> --with minidump,iocs --tree --stats
+bxmap <dump.mdmp> --with minidump,iocs --tree
 ```
 
 - `--with minidump` turns on `--map-va` (file offsets mapped to virtual
@@ -924,7 +923,6 @@ bxmap <dump.mdmp> --with minidump,iocs --tree --stats
 | `--entropy` | Find encrypted/packed regions (`--entropy-window` etc. imply it). |
 | `--carve <types>` | Recover structured files from dump into `--carve-out` dir (defaults to `<input>.bxmap/carved`). |
 | `--format ndjson --output file.ndjson` | Write ndjson for easy script parsing (or just `-o file.ndjson`). |
-| `--stats` | Final summary table. |
 
 **Sub-flags imply their feature**: `--entropy-window/--entropy-threshold/etc.`
 turn entropy scanning on; `--carve-out` alone starts an all-kinds carve;
@@ -946,7 +944,7 @@ gone — the obvious thing just happens.
 ### Suggested workflow (phased)
 
 ```
-Step 1: bxmap dump.raw --with iocs --report summary --stats
+Step 1: bxmap dump.raw --with iocs --report summary
         → < 20 s triage, view top findings + artifacts immediately.
 
 Step 2: bxmap dump.raw --mode deep --max-strings 0 --with all -o triage.ndjson

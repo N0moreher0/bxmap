@@ -61,7 +61,8 @@ struct UserStat {
     name: String,
     file_count: usize,         // all path artifacts, including AppData
     appdata_file_count: usize, // paths where category=appdata
-    pct_appdata: f64,          // percentage of files that are AppData
+    pct_appdata_total: f64,    // AppData as % of all path artifacts
+    pct_appdata_visible: f64,  // AppData as % of non-AppData path artifacts
 }
 
 /// Mode for the optional stderr report.
