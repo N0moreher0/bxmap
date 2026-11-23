@@ -2539,6 +2539,86 @@ fn golden_carve_recovers_a_pdf_tail_after_partial_encryption() {
     assert_eq!(partial, 1, "the salvaged tail belongs in partial/");
 }
 
+/// ROADMAP 8.12.5: `--carve-donor <file>` feeds an external donor to the
+/// JPEG rebuild pass. A header-ruined JPEG whose dump holds no donor is
+/// rebuilt exactly from the donor's tables; the index names the donor tag.
+#[test]
+fn golden_carve_donor_rebuilds_a_header_ruined_jpeg() {
+    let dir = tempfile::tempdir().unwrap();
+    const RGB: &[u8] = include_bytes!("../../tests/fixtures/baseline_512x384_dark_q80.jpg");
+    let sos = RGB
+        .windows(2)
+        .position(|w| w == [0xFF, 0xDA])
+        .expect("fixture must carry SOS");
+    let scan_start = sos + 2 + u16::from_be_bytes([RGB[sos + 2], RGB[sos + 3]]) as usize + 2;
+    let mut ruined = RGB.to_vec();
+    ruined[..scan_start].copy_from_slice(&high_entropy_bytes(scan_start));
+    // Trailing FF 10 pins the stuffing-run boundary: the entropy run starts
+    // bit-exactly at `scan_start`, so the donor direct path runs deterministically.
+    ruined[scan_start - 2] = 0xFF;
+    ruined[scan_start - 1] = 0x10;
+    let path = dir.path().join("dump.bin");
+    std::fs::write(&path, &ruined).unwrap();
+    // The donor lives outside the dump — that is the whole point of the flag.
+    let donor = dir.path().join("donor.jpg");
+    std::fs::write(&donor, RGB).unwrap();
+
+    let index = dir.path().join("carve.ndjson");
+    let output = Command::new(bin_path())
+        .args([
+            path.to_str().unwrap(),
+            "--carve",
+            "jpeg",
+            "--carve-out",
+            dir.path().join("out").to_str().unwrap(),
+            "--carve-donor",
+            donor.to_str().unwrap(),
+            "--carve-index",
+            index.to_str().unwrap(),
+            "--max-strings",
+            "0",
+            "--no-progress",
+            "--report",
+            "none",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let records = std::fs::read_to_string(&index).unwrap();
+    assert!(records.contains(".jpg.rebuilt.carved"), "{records}");
+    assert!(records.contains("\"role\":\"rebuilt\""), "{records}");
+    assert!(records.contains("donor_tables"), "{records}");
+    assert!(records.contains("tables=donor:"), "{records}");
+    // The rebuilt file must decode as a real JPEG: same SOI/EOI framing and
+    // byte size close to the intact original (the tables replace the ruin).
+    let carved_dir = dir.path().join("out").join("partial");
+    let rebuilt = std::fs::read_dir(&carved_dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .find(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".jpg.rebuilt.carved")
+        })
+        .expect("the rebuilt file must exist in partial/");
+    let bytes = std::fs::read(rebuilt.path()).unwrap();
+    assert!(bytes.starts_with(&[0xFF, 0xD8]), "JPEG must start with SOI");
+    assert!(bytes.ends_with(&[0xFF, 0xD9]), "JPEG must end with EOI");
+    // SOI + tables + 768 MCUs of the kept scan: same order of magnitude as
+    // the intact fixture, far above a mere tail salvage.
+    assert!(
+        bytes.len() > RGB.len() / 2,
+        "rebuilt {} vs intact {}",
+        bytes.len(),
+        RGB.len()
+    );
+}
+
 /// Minimal MP4: `ftyp`, `mdat` (two 4 KiB chunks of synthetic video data)
 /// and `moov` with a single avc1 track. Returns (bytes, moov_offset,
 /// moov_len). Mirrors the lib fixture; the rebuild path never sees the

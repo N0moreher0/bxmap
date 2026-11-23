@@ -862,6 +862,11 @@ pub struct CarveOptions {
     pub max_total: u64,
     /// Stop after writing this many files.
     pub max_files: usize,
+    /// Explicit donor inputs for the JPEG rebuild (ROADMAP 8.12.5): JPEG
+    /// files or directories of candidates whose tables rebuild a ruined
+    /// sibling exactly. Processed before the in-dump harvest (explicit
+    /// donors outrank harvested ones) and deduplicated by header tag.
+    pub donor_paths: Vec<String>,
 }
 
 impl Default for CarveOptions {
@@ -872,6 +877,7 @@ impl Default for CarveOptions {
             max_size: DEFAULT_MAX_SIZE,
             max_total: DEFAULT_MAX_TOTAL,
             max_files: DEFAULT_MAX_FILES,
+            donor_paths: Vec::new(),
         }
     }
 }
@@ -1387,17 +1393,92 @@ impl Carver {
         Ok(donors)
     }
 
+    /// Explicit donor inputs (ROADMAP 8.12.5, the CLI `--carve-donor` flag):
+    /// each path is a JPEG file or a directory of candidates whose tables
+    /// can rebuild a ruined sibling exactly. Files that do not parse as a
+    /// baseline donor are skipped — a donor is only a lending input, never
+    /// a reason to fail the carve (the CLI validates paths up front, the
+    /// library stays silent). Deduplicated by structural-header tag, capped
+    /// at [`crate::jpeg_donor::MAX_DONORS`].
+    fn load_external_donors(paths: &[String]) -> Vec<crate::jpeg_donor::JpegDonor> {
+        let mut donors = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for raw in paths {
+            let path = Path::new(raw);
+            let mut candidates: Vec<PathBuf> = if path.is_dir() {
+                // One level deep, sorted for determinism.
+                let mut inner: Vec<PathBuf> = match std::fs::read_dir(path) {
+                    Ok(entries) => entries
+                        .filter_map(|entry| entry.ok())
+                        .map(|entry| entry.path())
+                        .filter(|entry| entry.is_file())
+                        .collect(),
+                    Err(_) => continue,
+                };
+                inner.sort();
+                inner
+            } else if path.is_file() {
+                vec![path.to_path_buf()]
+            } else {
+                // Missing path: skip. The CLI rejects unknown paths up front;
+                // library callers may pass anything without breaking a carve.
+                continue;
+            };
+            candidates.sort();
+            for candidate in candidates {
+                if donors.len() >= crate::jpeg_donor::MAX_DONORS {
+                    return donors;
+                }
+                let Ok(mut file) = File::open(&candidate) else {
+                    continue;
+                };
+                let len = match file.metadata() {
+                    Ok(meta) => meta.len(),
+                    Err(_) => continue,
+                };
+                if len == 0 {
+                    continue;
+                }
+                let head_len = crate::jpeg_donor::MAX_DONOR_HEAD.min(len) as usize;
+                let mut head = vec![0u8; head_len];
+                if file.read_exact(&mut head).is_err() {
+                    continue;
+                }
+                if let Some(donor) = crate::jpeg_donor::JpegDonor::from_head(&head) {
+                    if seen.insert(donor.tag.clone()) {
+                        donors.push(donor);
+                    }
+                }
+            }
+        }
+        donors
+    }
+
     fn run(&self, dump_path: &str, out_dir: Option<&Path>) -> io::Result<CarveReport> {
         let file_len = std::fs::metadata(dump_path)?.len();
         let mut source = File::open(dump_path)?;
         // ROADMAP 8.12.5: a donor pre-pass for JPEG rebuilds. Only when
         // JPEG is in the carve set *and* the salvage pass can use them
         // (the rebuild pipeline lives there); otherwise the scan is wasted.
-        let donors = if self.options.kinds.contains(&CarveKind::Jpeg) && self.salvage {
-            Self::collect_jpeg_donors(&mut source, dump_path, file_len)?
-        } else {
-            Vec::new()
-        };
+        // Explicit donors (`donor_paths`, the CLI `--carve-donor`) come
+        // first — the user named them, so they outrank the dump harvest —
+        // then the dump owns `Whole` JPEGs, deduplicated by header tag.
+        let mut donors = Vec::new();
+        if self.options.kinds.contains(&CarveKind::Jpeg) && self.salvage {
+            donors = Self::load_external_donors(&self.options.donor_paths);
+            if donors.len() < crate::jpeg_donor::MAX_DONORS {
+                let mut seen: std::collections::HashSet<String> =
+                    donors.iter().map(|donor| donor.tag.clone()).collect();
+                for donor in Self::collect_jpeg_donors(&mut source, dump_path, file_len)? {
+                    if donors.len() >= crate::jpeg_donor::MAX_DONORS {
+                        break;
+                    }
+                    if seen.insert(donor.tag.clone()) {
+                        donors.push(donor);
+                    }
+                }
+            }
+        }
         let mut report = CarveReport::default();
         let mut by_hash: HashMap<String, usize> = HashMap::new();
         let mut covered_end = 0u64;
@@ -12383,6 +12464,108 @@ mod tests {
             crate::jpeg_scan::verify_scan(&bytes).expect("the adjusted scan must decode exactly");
         assert_eq!(stats.mcus, 32 * 24, "512x384 4:2:0 is 32x24 MCUs");
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// ROADMAP 8.12.5: an explicit external donor (`--carve-donor`) rebuilds
+    /// a header-ruined sibling exactly even when the dump holds no donor of
+    /// its own — the donor file lives outside the dump.
+    #[test]
+    fn an_external_donor_file_rebuilds_a_ruined_sibling() {
+        const RGB: &[u8] = include_bytes!("../tests/fixtures/baseline_512x384_dark_q80.jpg");
+        let sos = RGB
+            .windows(2)
+            .position(|w| w == [0xFF, 0xDA])
+            .expect("fixture must carry SOS");
+        let scan_start = sos + 2 + u16::from_be_bytes([RGB[sos + 2], RGB[sos + 3]]) as usize + 2;
+        let mut ruined = RGB.to_vec();
+        let junk = pseudo_random(scan_start, 0x1EAF_0000_0000_000C);
+        ruined[..scan_start].copy_from_slice(&junk);
+        // Trailing FF 10 pins the stuffing-run boundary (see the in-dump
+        // donor test above): the entropy run starts bit-exactly at
+        // `scan_start`, so the donor direct path runs in ~ms.
+        ruined[scan_start - 2] = 0xFF;
+        ruined[scan_start - 1] = 0x10;
+        let path = write_dump("jpeg-external-donor", &ruined);
+        let root = path.parent().unwrap().to_path_buf();
+        let out_dir = root.join("out");
+        // The donor lives OUTSIDE the dump, next to it.
+        let donor_path = root.join("donor.jpg");
+        std::fs::write(&donor_path, RGB).unwrap();
+        let expected_tag = crate::jpeg_donor::JpegDonor::from_head(RGB)
+            .expect("the fixture must parse as a donor")
+            .tag;
+        let options = CarveOptions {
+            kinds: vec![CarveKind::Jpeg],
+            min_size: 1,
+            donor_paths: vec![donor_path.to_string_lossy().into_owned()],
+            ..Default::default()
+        };
+        let report = Carver::new(options)
+            .with_salvage(true)
+            .with_incomplete_dir(true)
+            .carve_to_dir(path.to_str().unwrap(), &out_dir)
+            .unwrap();
+        let rebuilt = report
+            .files
+            .iter()
+            .find(|file| file.role == CarveRole::Rebuilt)
+            .expect("the ruined copy must be rebuilt from the external donor");
+        assert_eq!(rebuilt.kind, CarveKind::Jpeg);
+        assert!(
+            rebuilt.evidence.contains(&"donor_tables"),
+            "{}",
+            rebuilt.notes
+        );
+        assert!(
+            rebuilt
+                .notes
+                .contains(&format!("tables=donor:{expected_tag}")),
+            "{}",
+            rebuilt.notes
+        );
+        let bytes = std::fs::read(rebuilt.path.as_ref().expect("written")).unwrap();
+        let stats =
+            crate::jpeg_scan::verify_scan(&bytes).expect("the rebuilt scan must decode exactly");
+        assert_eq!(stats.mcus, 32 * 24, "512x384 4:2:0 is 32x24 MCUs");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// ROADMAP 8.12.5: donor loading is a lending input, never a failure —
+    /// garbage files, missing paths and directories of junk are skipped,
+    /// duplicates are folded by tag, and the parse must stay silent.
+    #[test]
+    fn external_donor_loading_skips_garbage_and_dedupes() {
+        const RGB: &[u8] = include_bytes!("../tests/fixtures/baseline_160x120_q75.jpg");
+        let tmp = std::env::temp_dir().join(format!("bxmap-donor-load-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let good = tmp.join("good.jpg");
+        std::fs::write(&good, RGB).unwrap();
+        let garbage = tmp.join("garbage.bin");
+        std::fs::write(&garbage, vec![0xAAu8; 4096]).unwrap();
+        let empty = tmp.join("empty.jpg");
+        std::fs::write(&empty, b"").unwrap();
+        // A directory holding the same fixture again: the donor tag matches
+        // `good.jpg`, so the pair collapses into one donor.
+        let dir = tmp.join("donors");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("same.jpg"), RGB).unwrap();
+        let donors = Carver::load_external_donors(&[
+            good.to_string_lossy().into_owned(),
+            garbage.to_string_lossy().into_owned(),
+            empty.to_string_lossy().into_owned(),
+            dir.to_string_lossy().into_owned(),
+            tmp.join("does-not-exist.jpg")
+                .to_string_lossy()
+                .into_owned(),
+        ]);
+        assert_eq!(
+            donors.len(),
+            1,
+            "garbage/empty/missing skipped, tag deduped"
+        );
+        assert_eq!(donors[0].width, 160);
+        assert_eq!(donors[0].height, 120);
+        std::fs::remove_dir_all(&tmp).ok();
     }
 
     // --- ROADMAP 8.14.4: universal trailer extractor ----------------------

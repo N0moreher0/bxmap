@@ -877,6 +877,12 @@ OPTIONS:
     --carve-max-total <N> Stop after writing N bytes (default 512 MiB, 0 = no
                           limit). Hitting it exits with code 3.
     --carve-max-files <N> Stop after N files (default 1000)
+    --carve-donor <path>  JPEG donor for exact rebuilds: a file or a directory
+                          of candidates whose tables/geometry are lent to a
+                          header-ruined sibling instead of guessed (ROADMAP
+                          8.12.5). Repeatable, `;`-separated lists; a
+                          directory is scanned one level deep; files that do
+                          not parse as a baseline donor are skipped
     --reassemble          Reassemble carved fragments in page order (requires
                           --carve and a minidump input). Merges adjacent
                           fragments back into whole files using the minidump's

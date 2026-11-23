@@ -59,6 +59,7 @@ pub struct FileConfig {
     pub extract: Option<String>,
     pub carve: Option<String>,
     pub carve_out: Option<String>,
+    pub carve_donor: Option<Vec<String>>,
     pub entropy: Option<bool>,
     pub signature: Option<String>,
     pub stats: Option<bool>,
@@ -93,6 +94,7 @@ pub fn load_config(path: &Path) -> Result<FileConfig, String> {
         "extract",
         "carve",
         "carve-out",
+        "carve-donor",
         "entropy",
         "signature",
         "stats",
@@ -125,6 +127,7 @@ pub fn load_config(path: &Path) -> Result<FileConfig, String> {
         extract: get_string(table, "extract")?,
         carve: get_string(table, "carve")?,
         carve_out: get_string(table, "carve-out")?,
+        carve_donor: get_string_array(table, "carve-donor")?,
         entropy: get_bool(table, "entropy")?,
         signature: get_string(table, "signature")?,
         // `stats` is accepted for backwards compatibility but is a no-op:
@@ -253,6 +256,13 @@ pub fn apply_config(
         if !explicit.carve_out {
             args.carve_out = Some(value.clone());
             explicit.carve_out = true;
+        }
+    }
+    if let Some(value) = &config.carve_donor {
+        if !value.is_empty() {
+            // The list always applies: there is no way to spell a donor path
+            // on the command line without also seeing it in `--carve-donor`.
+            args.carve_donor = value.clone();
         }
     }
     if let Some(value) = config.entropy {

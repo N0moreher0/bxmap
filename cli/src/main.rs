@@ -298,6 +298,7 @@ fn run_single_scan(mut args: Args) -> Result<(), String> {
             max_size: args.carve_max_size,
             max_total: args.carve_max_total,
             max_files: args.carve_max_files,
+            donor_paths: args.carve_donor.clone(),
         };
         if args.reassemble {
             // Page-order reassembly requires a minidump to map file offsets

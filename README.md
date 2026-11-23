@@ -512,6 +512,9 @@ bxmap dump.bin --carve jpeg,png --carve-out carved --carve-max-total 104857600
 
 # JSON array index instead of NDJSON
 bxmap dump.bin --carve all --carve-out carved --carve-index idx.json
+
+# Exact JPEG rebuild from an external donor (tables + geometry lent, not guessed)
+bxmap dump.bin --carve jpeg --carve-donor reference.jpg --carve-out carved --carve-index idx.ndjson
 ```
 
 ⚠️ **Malware handling warning**: Carved files are raw bytes from the dump.

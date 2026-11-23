@@ -323,6 +323,12 @@ ASCII logo is printed by `--help` only, so scans keep stderr clean.
   `0` = no limit). Hitting it exits with code 3.
 - `--carve-max-files <N>` — stop after N files (default 1000). Hitting it exits
   with code 3.
+- `--carve-donor <path>` — external JPEG donor for exact rebuilds: a file or a
+  directory of candidates whose tables/geometry are lent to a header-ruined
+  sibling instead of guessed (Annex K defaults). Repeatable, `;`-separated
+  lists; a directory is scanned one level deep; unparseable files are skipped;
+  explicit donors outrank donors harvested from the dump itself. Rebuilt
+  records carry evidence `donor_tables` and notes `tables=donor:<tag>`.
 
 ```powershell
 # Full carve: bare --carve = every format, whole dump, default output dir
@@ -333,6 +339,9 @@ bxmap dump.bin --carve all --carve-out carved --carve-index idx.ndjson --max-str
 
 # Only JPEG and PNG, limit to 100 MiB total
 bxmap dump.bin --carve jpeg,png --carve-out carved --carve-max-total 104857600
+
+# Rebuild a header-ruined JPEG from a donor image captured with the same camera
+bxmap dump.bin --carve jpeg --carve-donor reference.jpg --carve-out carved --carve-index idx.ndjson
 
 # JSON array index
 bxmap dump.bin --carve all --carve-out carved --carve-index idx.json

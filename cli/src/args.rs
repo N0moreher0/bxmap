@@ -58,6 +58,7 @@ pub struct Args {
     pub carve_max_size: u64,
     pub carve_max_total: u64,
     pub carve_max_files: usize,
+    pub carve_donor: Vec<String>,
     pub tree: bool,
     pub map_va: bool,
     pub no_tree: bool,
@@ -365,6 +366,7 @@ pub const COMPLETION_FLAGS: &[&str] = &[
     "--carve-max-size",
     "--carve-max-total",
     "--carve-max-files",
+    "--carve-donor",
     // Help
     "--help",
     "--help-advanced",
@@ -529,6 +531,7 @@ pub fn parse_args_from(values: Vec<String>) -> Result<(Args, ExplicitFlags), Str
         carve_max_size: bxmap::carve::DEFAULT_MAX_SIZE,
         carve_max_total: bxmap::carve::DEFAULT_MAX_TOTAL,
         carve_max_files: bxmap::carve::DEFAULT_MAX_FILES,
+        carve_donor: Vec::new(),
         signature: None,
         tree: false,
         map_va: false,
@@ -755,6 +758,17 @@ pub fn parse_args_from(values: Vec<String>) -> Result<(Args, ExplicitFlags), Str
             "--carve-max-files" => {
                 args.carve_max_files = parse_offset(&next(&mut i)?, "--carve-max-files")? as usize;
             }
+            "--carve-donor" => {
+                // Repeatable; a value may also carry a `;`-separated list
+                // (commas stay reserved: they are legal in Windows paths).
+                let raw = next(&mut i)?;
+                for part in raw.split(';') {
+                    let trimmed = part.trim();
+                    if !trimmed.is_empty() {
+                        args.carve_donor.push(trimmed.to_string());
+                    }
+                }
+            }
             "--tree" => args.tree = true,
             "--no-tree" => args.no_tree = true,
             "--map-va" => {
@@ -914,6 +928,18 @@ pub fn validate(args: &Args, filter_regex: Option<&Regex>) -> Result<(), String>
         }
         if args.carve_min_size > args.carve_max_size {
             return Err("--carve-min-size must not exceed --carve-max-size".to_string());
+        }
+    }
+    if !args.carve_donor.is_empty() {
+        if args.carve.is_none() {
+            return Err(
+                "--carve-donor requires --carve (donors feed the JPEG rebuild pass)".to_string(),
+            );
+        }
+        for donor in &args.carve_donor {
+            if !std::path::Path::new(donor).exists() {
+                return Err(format!("--carve-donor: path does not exist: {donor}"));
+            }
         }
     }
     if args.entropy_window == Some(0) {
@@ -1080,6 +1106,7 @@ mod tests {
             "--carve-max-size",
             "--carve-max-total",
             "--carve-max-files",
+            "--carve-donor",
             "--help",
             "--help-advanced",
             "--help-all",

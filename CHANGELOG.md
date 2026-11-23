@@ -23,6 +23,22 @@ based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Markdown reports. No flags are needed to see the complete report.
 
 ### Added
+- **`--carve-donor <path>` — external JPEG donors for exact rebuilds
+  (ROADMAP 8.12.5)**. Until now the rebuild of a header-ruined JPEG could
+  only lend tables from a `Whole` JPEG harvested out of the same dump.
+  The new flag names a donor JPEG file (or a directory of candidates)
+  *outside* the dump: the donor's structural segments (`DQT`/`SOF`/`DRI`/
+  `DHT`/`SOS`, metadata stripped) and geometry rebuild the sibling
+  exactly — byte-verified scan, `role: rebuilt`, `confidence: high`,
+  evidence `donor_tables`, notes `tables=donor:<tag>`. Repeatable,
+  `;`-separated lists; a directory is scanned one level deep, sorted;
+  files that do not parse as a baseline donor are skipped (a donor is
+  only a lending input, never a failure); explicit donors outrank the
+  in-dump harvest and share its 64-donor cap, deduplicated by structural
+  header tag. `bxmap.toml` key `carve-donor` (list). Config-CLI parity:
+  donors with `DRI > 0`, progressive and arithmetic donors stay refused,
+  wrong-dimension donors fall through to the walker and then to the
+  estimation path as before.
 - **SARIF 2.1.0 and STIX 2.1 exports of the carve (ROADMAP 8.14.7)**.
   No new flags: `--carve-index` now picks the writer from the file
   extension like it already did for `.ndjson`/`.csv`/JSON array —
